@@ -1,0 +1,80 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>WiFi Mouse</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; color: #777; font: 16px sans-serif;
+               touch-action: none; user-select: none; -webkit-user-select: none; }
+  body { display: flex; flex-direction: column; }
+  #pad { flex: 1; display: flex; align-items: center; justify-content: center; }
+  #btns { display: flex; height: 18%; border-top: 1px solid #333; }
+  #btns button { flex: 1; background: #1a1a1a; color: #aaa; border: 0; border-right: 1px solid #333; font-size: 1.2em; }
+  #btns button:active { background: #2a2a2a; }
+</style>
+</head>
+<body>
+<div id="pad">connecting…</div>
+<div id="btns">
+  <button data-b="l">Left</button><button data-b="m">Middle</button><button data-b="r">Right</button>
+</div>
+<script>
+const SPEED = 2;     // cursor pixels per finger pixel
+const SCROLL = 0.1;  // wheel steps per finger pixel; make it negative to flip direction
+const pad = document.getElementById('pad');
+
+let ws;
+function connect() {
+  ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onopen = () => pad.textContent = '1 finger: move · tap: click · 2 fingers: scroll · 2-finger tap: right click';
+  ws.onclose = () => { pad.textContent = 'disconnected, retrying…'; setTimeout(connect, 1000); };
+}
+connect();
+const send = s => ws.readyState === WebSocket.OPEN && ws.send(s);
+
+const center = ts => {
+  let x = 0, y = 0;
+  for (const t of ts) { x += t.clientX; y += t.clientY; }
+  return { x: x / ts.length, y: y / ts.length };
+};
+
+// Fractions carry over so slow finger moves still move the cursor.
+let last, start = 0, moved = 0, fingers = 0, rx = 0, ry = 0, rs = 0;
+
+pad.addEventListener('touchstart', e => {
+  e.preventDefault();
+  if (!fingers) { start = Date.now(); moved = 0; }
+  fingers = Math.max(fingers, e.touches.length);
+  last = center(e.touches);
+});
+
+pad.addEventListener('touchmove', e => {
+  e.preventDefault();
+  const c = center(e.touches), dx = c.x - last.x, dy = c.y - last.y;
+  last = c;
+  moved += Math.abs(dx) + Math.abs(dy);
+  if (e.touches.length === 1) {
+    rx += dx * SPEED; ry += dy * SPEED;
+    const x = Math.trunc(rx), y = Math.trunc(ry);
+    if (x || y) { send(`m ${x} ${y}`); rx -= x; ry -= y; }
+  } else {
+    rs += dy * SCROLL;
+    const s = Math.trunc(rs);
+    if (s) { send(`s ${s}`); rs -= s; }
+  }
+});
+
+function end(e) {
+  e.preventDefault();
+  if (e.touches.length) { last = center(e.touches); return; }
+  if (Date.now() - start < 250 && moved < 10) send(fingers > 1 ? 'c r' : 'c l');
+  fingers = 0;
+}
+pad.addEventListener('touchend', end);
+pad.addEventListener('touchcancel', end);
+
+for (const b of document.querySelectorAll('button')) b.onclick = () => send('c ' + b.dataset.b);
+</script>
+</body>
+</html>
